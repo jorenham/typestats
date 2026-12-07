@@ -427,6 +427,7 @@ class TestDiscoverPackages:
             'Requires-Dist: ops-scenario==8.0.0; extra == "testing"\n'
             'Requires-Dist: ops-tracing==3.0.0; extra == "tracing"'
             f' and python_version == "{PYTHON_VERSION}"\n'
+            'Requires-Dist: pyyaml>=6.0.1; extra == "testing"\n'
             'Requires-Dist: pytest; extra == "dev"\n',
         )
         for dist, record in (

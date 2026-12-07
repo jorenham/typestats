@@ -10,6 +10,7 @@ from typing import Final
 import anyio
 import anyio.to_thread
 from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from typestats._type import StrPath
 from typestats.subprocess import run as _subprocess_run
@@ -180,10 +181,18 @@ def _dist_entries(
         return entries
 
     is_meta = not entries
-    for spec in dist.requires or ():
-        req = Requirement(spec)
+    reqs = [Requirement(spec) for spec in dist.requires or ()]
+    # an extra may also constrain a base dependency, which it doesn't add
+    base = {
+        canonicalize_name(req.name)
+        for req in reqs
+        if req.marker is None or "extra" not in str(req.marker)
+    }
+    for req in reqs:
         if (marker := req.marker) is not None and "extra" in str(marker):
-            wanted = any(marker.evaluate({**_MARKER_ENV, "extra": e}) for e in extras)
+            wanted = canonicalize_name(req.name) not in base and any(
+                marker.evaluate({**_MARKER_ENV, "extra": e}) for e in extras
+            )
         else:
             # a meta-package (e.g. cuda-python) ships only its deps' modules
             wanted = is_meta
