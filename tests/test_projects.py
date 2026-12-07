@@ -31,6 +31,25 @@ class TestProject:
         p = Project(name="ops", extras=("testing", "tracing"))
         assert p.extras == ("testing", "tracing")
 
+    def test_aliases(self) -> None:
+        assert Project(name="ops").aliases == ()
+        p = Project(name="ops", aliases={"scenario": "ops.testing"})
+        assert p.aliases == (("scenario", "ops.testing"),)
+        assert hash(p) == hash(
+            Project(name="ops", aliases=(("scenario", "ops.testing"),))
+        )
+
+    @pytest.mark.parametrize("name", ["", "ops.", "ops..testing", "ops-testing"])
+    def test_aliases_invalid(self, name: str) -> None:
+        with pytest.raises(ValidationError, match="invalid module name"):
+            Project(name="ops", aliases=(("scenario", name),))
+        with pytest.raises(ValidationError, match="invalid module name"):
+            Project(name="ops", aliases=((name, "ops.testing"),))
+
+    def test_aliases_duplicate(self) -> None:
+        with pytest.raises(ValidationError, match="duplicate"):
+            Project(name="ops", aliases=(("a", "x"), ("a", "y")))
+
     def test_frozen(self) -> None:
         p = Project(name="numpy")
         with pytest.raises(ValidationError):
@@ -59,6 +78,11 @@ projects = [
         toml_path = tmp_path / "projects.toml"
         toml_path.write_text('[[projects]]\nname = "torch"\nno_deps = true\n')
         assert load_projects(toml_path) == [Project(name="torch", no_deps=True)]
+
+    def test_load_aliases(self, tmp_path: Path) -> None:
+        toml_path = tmp_path / "projects.toml"
+        toml_path.write_text('[[projects]]\nname = "a"\naliases = { "a.b" = "c" }\n')
+        assert load_projects(toml_path) == [Project(name="a", aliases=(("a.b", "c"),))]
 
     def test_empty_projects_list(self, tmp_path: Path) -> None:
         toml_path = tmp_path / "projects.toml"

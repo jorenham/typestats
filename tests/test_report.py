@@ -1,7 +1,7 @@
 import json
 import shutil
 from pathlib import Path
-from typing import Literal, cast
+from typing import ClassVar, Literal, cast
 
 import pytest
 
@@ -17,6 +17,7 @@ from typestats.report import (
     PropertyReport,
     PypiInfo,
     StubsOnly,
+    _alias_path,
 )
 from typestats.schema import SCHEMA_VERSION
 
@@ -604,10 +605,15 @@ class TestPackageReportFromPath:
             "requests",
             base,
             "1.0.0",
-            FromPathOptions(stubs_path=stubs, project="types-requests"),
+            FromPathOptions(
+                stubs_path=stubs,
+                project="types-requests",
+                aliases=(("requests", "facade.http"),),
+            ),
         )
 
         assert report.stubs_only is StubsOnly.TYPESHED
+        assert {m.name for m in report.module_reports} == {"requests"}
 
     async def test_stubs_module_path_normalized(self, base: Path, stubs: Path) -> None:
         """Module paths should preserve *-stubs directory name."""
@@ -656,6 +662,56 @@ class TestPackageReportFromPath:
         assert all(not n.startswith("src.") for n in names)
         assert "mypkg" in names
         assert "mypkg.utils" in names
+
+
+class TestAliasPath:
+    ALIASES: ClassVar = (("scenario", "ops.testing"), ("a", "x"), ("a.b", "c"))
+
+    @pytest.mark.parametrize(
+        ("path", "expected"),
+        [
+            ("scenario/__init__.py", "ops/testing/__init__.py"),
+            ("scenario/state.py", "ops/testing/state.py"),
+            ("scenario.pyi", "ops/testing.pyi"),
+            ("a/y.py", "x/y.py"),
+            ("a/b/z.py", "c/z.py"),
+            ("a/b.py", "c.py"),
+            ("scenarios/state.py", "scenarios/state.py"),
+            ("ops/scenario.py", "ops/scenario.py"),
+            ("scenario-stubs/state.pyi", "scenario-stubs/state.pyi"),
+        ],
+    )
+    def test_alias_path(self, path: str, expected: str) -> None:
+        assert _alias_path(path, self.ALIASES) == expected
+        assert _alias_path(path, self.ALIASES[::-1]) == expected
+
+    def test_hashable_options(self) -> None:
+        assert hash(FromPathOptions(aliases=self.ALIASES)) == hash(
+            FromPathOptions(aliases=self.ALIASES)
+        )
+
+    @pytest.mark.anyio
+    async def test_from_path(self, tmp_path: Path) -> None:
+        (tmp_path / "mypkg").mkdir()
+        (tmp_path / "mypkg" / "__init__.py").write_text("x: int = 1\n")
+        (tmp_path / "sidecar").mkdir()
+        (tmp_path / "sidecar" / "__init__.py").write_text("")
+        (tmp_path / "sidecar" / "api.py").write_text("def f(x: int) -> int: ...\n")
+
+        report = await PackageReport.from_path(
+            "mypkg",
+            tmp_path,
+            "1.0.0",
+            FromPathOptions(
+                pyrefly_paths=(str(tmp_path / "mypkg"), str(tmp_path / "sidecar")),
+                aliases=(("sidecar", "mypkg.extra"),),
+            ),
+        )
+
+        api = next(m for m in report.module_reports if m.name == "mypkg.extra.api")
+        assert api.path == "mypkg/extra/api.py"
+        assert api.names == {"f"}
+        assert not any(m.name.startswith("sidecar") for m in report.module_reports)
 
 
 class TestDefaultPyreflyExcludes:

@@ -191,6 +191,7 @@ class _ProjectCollector:
                     project=project.name,
                     base_version=base_ver_str,
                     exclude=project.exclude,
+                    aliases=project.aliases,
                     pypi=pypi,
                     pyrefly_paths=pyrefly_paths,
                 ),
@@ -202,6 +203,7 @@ class _ProjectCollector:
                 str(version),
                 FromPathOptions(
                     exclude=project.exclude,
+                    aliases=project.aliases,
                     pypi=pypi,
                     pyrefly_paths=pyrefly_paths,
                 ),
