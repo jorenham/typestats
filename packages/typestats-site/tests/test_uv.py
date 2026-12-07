@@ -147,6 +147,23 @@ class TestInstall:
         assert "--no-deps" in second_args
         assert "mypkg==1.0.0" in second_args
 
+    async def test_no_fallback_with_extras(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        mock = AsyncMock(
+            return_value=subprocess.CompletedProcess(
+                args=[], returncode=1, stderr=b"boom"
+            ),
+        )
+        monkeypatch.setattr("anyio.run_process", mock)
+
+        python = tmp_path / "venv" / "bin" / "python"
+        with pytest.raises(subprocess.CalledProcessError):
+            await install(python, "ops", "3.0.0", extras=("testing",))
+        mock.assert_awaited_once()
+
     async def test_reraises_when_no_deps_also_fails(
         self,
         tmp_path: Path,
@@ -408,7 +425,8 @@ class TestDiscoverPackages:
             "Name: ops\n"
             "Requires-Dist: pyyaml==6.*\n"
             'Requires-Dist: ops-scenario==8.0.0; extra == "testing"\n'
-            'Requires-Dist: ops-tracing==3.0.0; extra == "tracing"\n'
+            'Requires-Dist: ops-tracing==3.0.0; extra == "tracing"'
+            f' and python_version == "{PYTHON_VERSION}"\n'
             'Requires-Dist: pytest; extra == "dev"\n',
         )
         for dist, record in (

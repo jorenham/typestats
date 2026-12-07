@@ -32,6 +32,12 @@ __all__ = (
 # avoid slow source builds or installation failures.
 PYTHON_VERSION: Final = "3.13"
 
+# The venv's Python, for evaluating `Requires-Dist` markers of what it installed.
+_MARKER_ENV: Final = {
+    "python_version": PYTHON_VERSION,
+    "python_full_version": PYTHON_VERSION,
+}
+
 # Serialize concurrent installs/unpacks of the same distribution so two tasks
 # (e.g. a stubs project and its base project) don't race on the directory.
 _dist_locks: Final[dict[str, anyio.Lock]] = {}
@@ -78,6 +84,8 @@ async def install(
         try:
             await _subprocess_run(*base_args, spec)
         except subprocess.CalledProcessError:
+            if extras:  # `--no-deps` would silently omit the extras' dists
+                raise
             _logger.warning("deps install failed for %s; retrying --no-deps", spec)
         else:
             return
@@ -175,7 +183,7 @@ def _dist_entries(
     for spec in dist.requires or ():
         req = Requirement(spec)
         if (marker := req.marker) is not None and "extra" in str(marker):
-            wanted = any(marker.evaluate({"extra": extra}) for extra in extras)
+            wanted = any(marker.evaluate({**_MARKER_ENV, "extra": e}) for e in extras)
         else:
             # a meta-package (e.g. cuda-python) ships only its deps' modules
             wanted = is_meta
