@@ -162,6 +162,11 @@ def _find_dist(sp: str, name: str, /) -> Distribution | None:
     return next(iter(distributions(context=context)), None)
 
 
+def _is_active(req: Requirement, extra: str, /) -> bool:
+    """Whether the venv installs *req* with *extra* (`""` for none) requested."""
+    return req.marker is None or req.marker.evaluate({**_MARKER_ENV, "extra": extra})
+
+
 def _dist_entries(
     sp: str,
     dist_name: str,
@@ -180,23 +185,17 @@ def _dist_entries(
     if entries and not extras:
         return entries
 
-    is_meta = not entries
     reqs = [Requirement(spec) for spec in dist.requires or ()]
+    base = {canonicalize_name(req.name) for req in reqs if _is_active(req, "")}
     # an extra may also constrain a base dependency, which it doesn't add
-    base = {
+    added = {
         canonicalize_name(req.name)
         for req in reqs
-        if req.marker is None or "extra" not in str(req.marker)
-    }
-    for req in reqs:
-        if (marker := req.marker) is not None and "extra" in str(marker):
-            wanted = canonicalize_name(req.name) not in base and any(
-                marker.evaluate({**_MARKER_ENV, "extra": e}) for e in extras
-            )
-        else:
-            # a meta-package (e.g. cuda-python) ships only its deps' modules
-            wanted = is_meta
-        if wanted and (dep := _find_dist(sp, req.name)):
+        if any(_is_active(req, extra) for extra in extras)
+    } - base
+    # a meta-package (e.g. cuda-python) ships only its deps' modules
+    for name in added if entries else added | base:
+        if dep := _find_dist(sp, name):
             entries |= _top_level_entries(dep)
     return entries
 
