@@ -3,12 +3,14 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Sequence
 from importlib.metadata import Distribution, DistributionFinder, distributions
 from typing import Final
 
 import anyio
 import anyio.to_thread
 from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from typestats._type import StrPath
 from typestats.subprocess import run as _subprocess_run
@@ -30,6 +32,12 @@ __all__ = (
 # Use 3.13 instead of the host Python to maximize wheel availability and
 # avoid slow source builds or installation failures.
 PYTHON_VERSION: Final = "3.13"
+
+# The venv's Python, for evaluating `Requires-Dist` markers of what it installed.
+_MARKER_ENV: Final = {
+    "python_version": PYTHON_VERSION,
+    "python_full_version": PYTHON_VERSION,
+}
 
 # Serialize concurrent installs/unpacks of the same distribution so two tasks
 # (e.g. a stubs project and its base project) don't race on the directory.
@@ -57,6 +65,7 @@ async def install(
     /,
     *,
     no_deps: bool = False,
+    extras: Sequence[str] = (),
 ) -> None:
     base_args = (
         "uv",
@@ -67,11 +76,17 @@ async def install(
         "--python",
         str(anyio.Path(python)),
     )
-    spec = f"{project}=={version}"
+    spec = (
+        f"{project}[{','.join(extras)}]=={version}"
+        if extras
+        else f"{project}=={version}"
+    )
     if not no_deps:
         try:
             await _subprocess_run(*base_args, spec)
         except subprocess.CalledProcessError:
+            if extras:  # `--no-deps` would silently omit the extras' dists
+                raise
             _logger.warning("deps install failed for %s; retrying --no-deps", spec)
         else:
             return
@@ -89,6 +104,7 @@ async def install_to_venv(
     /,
     *,
     no_deps: bool = False,
+    extras: Sequence[str] = (),
 ) -> anyio.Path:
     """Create a venv, install *project*, and return the `site-packages` path."""
     venv_path = _dist_dir(work_dir, project, version)
@@ -97,7 +113,7 @@ async def install_to_venv(
     async with lock:
         if not await venv_path.is_dir():
             python = await create_venv(venv_path)
-            await install(python, project, version, no_deps=no_deps)
+            await install(python, project, version, no_deps=no_deps, extras=extras)
         return await site_packages_dir(venv_path)
 
 
@@ -146,28 +162,55 @@ def _find_dist(sp: str, name: str, /) -> Distribution | None:
     return next(iter(distributions(context=context)), None)
 
 
-def _dist_entries(sp: str, dist_name: str, /) -> set[str]:
-    """`_top_level_entries` of *dist_name*, or of its direct dependencies."""
+def _is_active(req: Requirement, extra: str, /) -> bool:
+    """Whether the venv installs *req* with *extra* (`""` for none) requested."""
+    return req.marker is None or req.marker.evaluate({**_MARKER_ENV, "extra": extra})
+
+
+def _dist_entries(
+    sp: str,
+    dist_name: str,
+    extras: Sequence[str] = (),
+    /,
+) -> set[str]:
+    """`_top_level_entries` of *dist_name*, or of its direct dependencies.
+
+    The direct dependencies that *extras* add (e.g. sidecar packages) are included.
+    """
     dist = _find_dist(sp, dist_name)
     if dist is None:
         return set()
 
     entries = _top_level_entries(dist)
-    if not entries:
-        # a meta-package (e.g. cuda-python) ships only its deps' modules
-        for spec in dist.requires or ():
-            req = Requirement(spec)
-            if (req.marker is None or "extra" not in str(req.marker)) and (
-                dep := _find_dist(sp, req.name)
-            ):
-                entries |= _top_level_entries(dep)
+    if entries and not extras:
+        return entries
+
+    reqs = [Requirement(spec) for spec in dist.requires or ()]
+    base = {canonicalize_name(req.name) for req in reqs if _is_active(req, "")}
+    # an extra may also constrain a base dependency, which it doesn't add
+    added = {
+        canonicalize_name(req.name)
+        for req in reqs
+        if any(_is_active(req, extra) for extra in extras)
+    } - base
+    # a meta-package (e.g. cuda-python) ships only its deps' modules
+    for name in added if entries else added | base:
+        if dep := _find_dist(sp, name):
+            entries |= _top_level_entries(dep)
     return entries
 
 
-async def dist_modules(site_packages: StrPath, dist_name: str, /) -> tuple[str, ...]:
-    """Absolute paths of the top-level modules *dist_name* installs there."""
+async def dist_modules(
+    site_packages: StrPath,
+    dist_name: str,
+    /,
+    extras: Sequence[str] = (),
+) -> tuple[str, ...]:
+    """Absolute paths of the top-level modules *dist_name* (with *extras*) installs."""
     sp = await anyio.Path(site_packages).resolve()
-    entries = await anyio.to_thread.run_sync(_dist_entries, str(sp), dist_name)
+    entries = await anyio.to_thread.run_sync(
+        _dist_entries, str(sp), dist_name, tuple(extras)
+    )
     return tuple(sorted(str(sp / entry) for entry in entries))
 
 
@@ -175,13 +218,15 @@ async def discover_packages(
     site_packages: StrPath,
     /,
     dist_name: str | None = None,
+    extras: Sequence[str] = (),
 ) -> tuple[str, ...]:
     """Absolute paths of top-level modules in *site_packages*.
 
-    With *dist_name*, only that distribution's modules are returned, per
-    `dist_modules`. Falls back to a scan of *site_packages* when empty.
+    With *dist_name*, only that distribution's modules (and those of its *extras*)
+    are returned, per `dist_modules`. Falls back to a scan of *site_packages* when
+    empty.
     """
-    if dist_name and (own := await dist_modules(site_packages, dist_name)):
+    if dist_name and (own := await dist_modules(site_packages, dist_name, extras)):
         return own
 
     sp = await anyio.Path(site_packages).resolve()

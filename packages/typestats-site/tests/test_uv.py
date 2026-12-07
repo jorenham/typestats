@@ -106,6 +106,24 @@ class TestInstall:
         assert "--no-deps" in args
         assert "mypkg==1.0.0" in args
 
+    async def test_with_extras(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        mock = AsyncMock(
+            return_value=subprocess.CompletedProcess(args=[], returncode=0),
+        )
+        monkeypatch.setattr("anyio.run_process", mock)
+
+        python = tmp_path / "venv" / "bin" / "python"
+        await install(python, "ops", "3.0.0", extras=("testing", "tracing"))
+
+        mock.assert_awaited_once()
+        args = mock.call_args[0][0]
+        assert "--no-deps" not in args
+        assert "ops[testing,tracing]==3.0.0" in args
+
     async def test_falls_back_to_no_deps(
         self,
         tmp_path: Path,
@@ -128,6 +146,23 @@ class TestInstall:
         assert "--no-deps" not in first_args
         assert "--no-deps" in second_args
         assert "mypkg==1.0.0" in second_args
+
+    async def test_no_fallback_with_extras(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        mock = AsyncMock(
+            return_value=subprocess.CompletedProcess(
+                args=[], returncode=1, stderr=b"boom"
+            ),
+        )
+        monkeypatch.setattr("anyio.run_process", mock)
+
+        python = tmp_path / "venv" / "bin" / "python"
+        with pytest.raises(subprocess.CalledProcessError):
+            await install(python, "ops", "3.0.0", extras=("testing",))
+        mock.assert_awaited_once()
 
     async def test_reraises_when_no_deps_also_fails(
         self,
@@ -377,6 +412,42 @@ class TestDiscoverPackages:
 
         result = await discover_packages(tmp_path, dist_name="cuda-python")
         assert result == (str((tmp_path / "cuda").resolve()),)
+
+    async def test_includes_extras_dists(self, tmp_path: Path) -> None:
+        """The dists of the requested extras (e.g. sidecars) are included."""
+        for name in ("ops", "scenario", "ops_tracing", "yaml", "pytest"):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / "__init__.py").write_text("")
+
+        (tmp_path / "ops-3.0.0.dist-info").mkdir()
+        (tmp_path / "ops-3.0.0.dist-info" / "RECORD").write_text("ops/__init__.py,,\n")
+        (tmp_path / "ops-3.0.0.dist-info" / "METADATA").write_text(
+            "Name: ops\n"
+            "Requires-Dist: pyyaml==6.*\n"
+            'Requires-Dist: ops-scenario==8.0.0; extra == "testing"\n'
+            'Requires-Dist: ops-tracing==3.0.0; extra == "tracing"'
+            f' and python_version == "{PYTHON_VERSION}"\n'
+            'Requires-Dist: pyyaml>=6.0.1; extra == "testing"\n'
+            'Requires-Dist: ops-scenario; python_version < "3"\n'
+            'Requires-Dist: pytest; extra == "dev"\n',
+        )
+        for dist, record in (
+            ("ops_scenario-8.0.0", "scenario/__init__.py"),
+            ("ops_tracing-3.0.0", "ops_tracing/__init__.py"),
+            ("pyyaml-6.0.0", "yaml/__init__.py"),
+            ("pytest-9.0.0", "pytest/__init__.py"),
+        ):
+            (tmp_path / f"{dist}.dist-info").mkdir()
+            (tmp_path / f"{dist}.dist-info" / "RECORD").write_text(f"{record},,\n")
+
+        def resolved(*names: str) -> tuple[str, ...]:
+            return tuple(sorted(str((tmp_path / n).resolve()) for n in names))
+
+        assert await discover_packages(tmp_path, dist_name="ops") == resolved("ops")
+        result = await discover_packages(
+            tmp_path, dist_name="ops", extras=("testing", "tracing")
+        )
+        assert result == resolved("ops", "ops_tracing", "scenario")
 
     async def test_mixed_package_and_module(self, tmp_path: Path) -> None:
         pkg = tmp_path / "mypkg"

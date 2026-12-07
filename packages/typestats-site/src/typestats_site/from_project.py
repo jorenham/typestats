@@ -42,8 +42,11 @@ async def from_project(
         str(ver),
         _pypi.best_wheels(detail).get(ver),
         no_deps=project.no_deps,
+        extras=project.extras,
     )
-    pyrefly_paths = await discover_packages(sp, dist_name=project.name)
+    pyrefly_paths = await discover_packages(
+        sp, dist_name=project.name, extras=project.extras
+    )
     base_name = stubs_base_name(project.name)
 
     # e.g. boto3-stubs-lite ships a boto3-stubs/ directory; only the project's

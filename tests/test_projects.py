@@ -24,6 +24,13 @@ class TestProject:
     def test_with_no_deps(self) -> None:
         assert Project(name="torch", no_deps=True).no_deps is True
 
+    def test_extras_default(self) -> None:
+        assert Project(name="ops").extras == ()
+
+    def test_with_extras(self) -> None:
+        p = Project(name="ops", extras=("testing", "tracing"))
+        assert p.extras == ("testing", "tracing")
+
     def test_frozen(self) -> None:
         p = Project(name="numpy")
         with pytest.raises(ValidationError):
