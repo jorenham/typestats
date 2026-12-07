@@ -5,6 +5,7 @@ import io
 import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 import anyio
 import httpx
@@ -137,6 +138,31 @@ class TestFetchDist:
             sp = await fetch_dist(client, tmp_path, "mypkg", "1.0.0", file)
 
         assert sp == anyio.Path(tmp_path) / "mypkg-1.0.0" / "site-packages"
+
+    async def test_extras_skip_wheel(
+        self,
+        tmp_path: Path,
+        httpx_mock: "HTTPXMock",
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A wheel lacks the extras' dists, so with extras the project is installed."""
+        content = _wheel_bytes()
+        file = _file_detail(content)
+        httpx_mock.add_response(url=file["url"], content=content, is_optional=True)
+        venv_sp = anyio.Path(tmp_path) / "mypkg-1.0.0" / "site-packages"
+        install = AsyncMock(return_value=venv_sp)
+        monkeypatch.setattr("typestats_site._uv.install_to_venv", install)
+
+        async with httpx.AsyncClient() as client:
+            sp = await fetch_dist(
+                client, tmp_path, "mypkg", "1.0.0", file, extras=("testing",)
+            )
+
+        assert sp == venv_sp
+        assert not httpx_mock.get_requests()
+        install.assert_awaited_once_with(
+            tmp_path, "mypkg", "1.0.0", no_deps=False, extras=("testing",)
+        )
 
     async def test_fallback_on_invalid_wheel(
         self,
