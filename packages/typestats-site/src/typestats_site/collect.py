@@ -10,6 +10,7 @@ import logging
 import os
 import shutil
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
@@ -109,6 +110,7 @@ class _ProjectCollector:
         version: str,
         wheel: FileDetail | None,
         /,
+        extras: Sequence[str] = (),
     ) -> anyio.Path:
         return await fetch_dist(
             self.client,
@@ -117,6 +119,7 @@ class _ProjectCollector:
             version,
             wheel,
             no_deps=self.project.no_deps,
+            extras=extras,
         )
 
     async def collect_version(self, version: Version, out: Path) -> bool:
@@ -127,13 +130,16 @@ class _ProjectCollector:
                 project.name,
                 str(version),
                 self.wheels.get(version),
+                project.extras,
             )
         except subprocess.CalledProcessError:
             _logger.warning("install failed, skipping")
             return False
 
         pypi = PypiInfo.from_file_detail(self.eligible[version])
-        pyrefly_paths = await discover_packages(sp, dist_name=project.name)
+        pyrefly_paths = await discover_packages(
+            sp, dist_name=project.name, extras=project.extras
+        )
 
         # detect *-stubs/ dirs not derivable from the project name; only the
         # project's own dirs count (a venv also contains dependencies' files)

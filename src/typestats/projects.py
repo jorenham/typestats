@@ -15,6 +15,8 @@ class Project(BaseModel):
     name: str
     exclude: tuple[str, ...] = Field(default=())
     no_deps: bool = False
+    # optional extras whose distributions (e.g. sidecar packages) are also analysed
+    extras: tuple[str, ...] = Field(default=())
 
 
 def load_projects(path: StrPath) -> list[Project]:

@@ -4,6 +4,7 @@ import hashlib
 import logging
 import shutil
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
@@ -113,12 +114,14 @@ async def fetch_dist(  # ruff: ignore[too-many-arguments]
     /,
     *,
     no_deps: bool = False,
+    extras: Sequence[str] = (),
 ) -> anyio.Path:
     """Unpack `wheel` for analysis, or fall back to a venv install.
 
-    `no_deps` only applies to the venv fallback (e.g. sdist-only releases).
+    `no_deps` only applies to the venv fallback (e.g. sdist-only releases). With
+    `extras`, the wheel alone is not enough, so the project is always installed.
     """
-    if wheel is not None:
+    if wheel is not None and not extras:
         try:
             dist = await extract_wheel(client, work_dir, project, version, wheel)
         except _FALLBACK_ERRORS:
@@ -138,4 +141,6 @@ async def fetch_dist(  # ruff: ignore[too-many-arguments]
                 version,
             )
             await _uv.remove_dist(work_dir, project, version)
-    return await _uv.install_to_venv(work_dir, project, version, no_deps=no_deps)
+    return await _uv.install_to_venv(
+        work_dir, project, version, no_deps=no_deps, extras=extras
+    )
