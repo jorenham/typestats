@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from typing import Protocol, final
 
-__all__ = "StrPath", "StrPaths"
+__all__ = "ModuleAliases", "StrPath", "StrPaths"
 
 
 @final
@@ -18,3 +18,6 @@ type StrPath = str | CanFSPath[str]
 """Equivalent to `_typeshed.StrPath`, but available at runtime."""
 
 type StrPaths = Sequence[StrPath]
+
+type ModuleAliases = tuple[tuple[str, str], ...]
+"""`(module, alias)` pairs of dotted module names, e.g. `(("a", "b.c"),)`."""

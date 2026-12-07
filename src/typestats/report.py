@@ -32,7 +32,7 @@ from pydantic import (
 )
 
 from ._pyrefly_report import _ModuleReport, _SymbolReport, run_pyrefly_report
-from ._type import StrPath
+from ._type import ModuleAliases, StrPath
 from .index import EXCLUDED_DIR_NAMES, EXCLUDED_FILE_NAMES, PyTyped, get_py_typed
 from .metadata import read_pkg_metadata
 from .schema import SCHEMA_VERSION
@@ -346,6 +346,20 @@ def _module_path(name: str, abs_path: str) -> str:
     return rel + suffix
 
 
+def _alias_path(path: str, aliases: ModuleAliases, /) -> str:
+    """Module *path* with its most specific module in *aliases* replaced.
+
+    E.g. `(("scenario", "ops.testing"),)` maps `scenario/state.py` to
+    `ops/testing/state.py`. Paths in a `*-stubs` directory are never aliased.
+    """
+    for module, alias in sorted(aliases, key=lambda kv: len(kv[0]), reverse=True):
+        prefix = module.replace(".", "/")
+        # a package directory, or a single-file module
+        if path.startswith((f"{prefix}/", f"{prefix}.")):
+            return alias.replace(".", "/") + path.removeprefix(prefix)
+    return path
+
+
 def _build_attr(sym: _SymbolReport, short_name: str) -> AttrReport:
     return AttrReport(
         name=short_name,
@@ -454,10 +468,14 @@ def _convert_module(pm: _ModuleReport, rel_path: str) -> ModuleReport:
 
 def convert_module_reports(
     pyrefly_modules: list[_ModuleReport],
+    aliases: ModuleAliases = (),
 ) -> tuple[ModuleReport, ...]:
-    """Convert pyrefly module report dicts to typestats `ModuleReport` objects."""
+    """Convert pyrefly module report dicts to typestats `ModuleReport` objects.
+
+    Modules in *aliases* are reported under their alias, per `_alias_path`.
+    """
     return tuple(
-        _convert_module(pm, _module_path(pm["name"], pm["path"]))
+        _convert_module(pm, _alias_path(_module_path(pm["name"], pm["path"]), aliases))
         for pm in pyrefly_modules
     )
 
@@ -508,6 +526,8 @@ class FromPathOptions:
     `pypi`: distribution metadata to embed in the report.
     `pyrefly_paths`: positional paths forwarded to `pyrefly coverage report`; empty
         triggers pyrefly's project-checking mode.
+    `aliases`: module names to report under another name, e.g. a sidecar package
+        under the module that re-exports it. Ignored with `stubs_path`.
     """
 
     stubs_path: StrPath | None = None
@@ -516,6 +536,7 @@ class FromPathOptions:
     exclude: Sequence[str] = ()
     pypi: "PypiInfo | None" = None
     pyrefly_paths: tuple[str, ...] = ()
+    aliases: ModuleAliases = ()
 
 
 _DEFAULT_FROM_PATH_OPTIONS: Final = FromPathOptions()
@@ -698,7 +719,11 @@ class PackageReport(BaseModel):
             configs, pyrefly_modules, metadata = await asyncio.gather(*common)
             stubs_dir_found = False
 
-        module_reports = convert_module_reports(pyrefly_modules)
+        module_reports = convert_module_reports(
+            pyrefly_modules,
+            # aliases are for regular packages, not for stubs
+            () if stubs_obj is not None else opts.aliases,
+        )
 
         if not display:
             display = _top_package_name(pyrefly_modules)

@@ -90,6 +90,7 @@ async def from_project(
                 project=project.name,
                 base_version=str(base_ver),
                 exclude=project.exclude,
+                aliases=project.aliases,
                 pypi=PypiInfo.from_file_detail(dist_file),
                 pyrefly_paths=pyrefly_paths,
             ),
@@ -101,6 +102,7 @@ async def from_project(
         str(ver),
         FromPathOptions(
             exclude=project.exclude,
+            aliases=project.aliases,
             pypi=PypiInfo.from_file_detail(dist_file),
             pyrefly_paths=pyrefly_paths,
         ),

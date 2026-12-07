@@ -52,6 +52,8 @@ exclude = [
 
 [[projects]]
 name = "pytest"
+# `pytest` re-exports the public API of `_pytest`
+aliases = { _pytest = "pytest" }
 exclude = [
   "_pytest/legacypath.py",
 ]
@@ -1360,6 +1362,7 @@ name = "PyQt5"
 name = "ops"
 # sidecars `ops-scenario` (`ops.testing`) and `ops-tracing` (`ops.tracing`)
 extras = ["testing", "tracing"]
+aliases = { scenario = "ops.testing", ops_tracing = "ops.tracing" }
 exclude = [
   "ops_tracing/vendor/**",
 ]
