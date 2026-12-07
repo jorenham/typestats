@@ -100,13 +100,16 @@ async def _run(cmd: Collect | Dashboard | Preview) -> None:
             if cmd.clean:
                 await clean_data(anyio.Path(cmd.data_dir))
 
+            # only the default projects file lists every project, so only then prune
+            projects = anyio.Path(cmd.projects)
+            prune = await projects.resolve() == await PROJECTS_PATH.resolve()
             await collect_all(
                 anyio.Path(cmd.data_dir),
                 cmd.projects,
                 backfill_since=cmd.backfill_since,
                 backfill_limit=cmd.backfill_limit,
                 jobs=cmd.jobs,
-                prune=cmd.projects.resolve() == PROJECTS_PATH.resolve(),
+                prune=prune,
             )
 
         case Dashboard():
